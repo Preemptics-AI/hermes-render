@@ -89,7 +89,12 @@ RUN chmod 0755 /opt/render-tools/patch-config.py /opt/render-tools/health-gate.p
 # baking it just keeps the image self-contained for any non-disk use.
 RUN install -d -o hermes -g hermes -m 0755 /opt/data
 
-# No ENTRYPOINT/CMD override: the base image's own
-# `ENTRYPOINT ["/opt/hermes/docker/entrypoint-dispatch.sh"]`, `CMD []`
-# stays in effect, which exec's s6-overlay's /init and runs the full
-# supervision tree (our cont-init.d step included) as designed.
+# ENTRYPOINT stays the base image's own
+# `["/opt/hermes/docker/entrypoint-dispatch.sh"]` (exec's s6-overlay's
+# /init, full supervision tree, our cont-init.d step included). We only
+# set CMD: the base image's own default is `CMD []`, which main-wrapper.sh
+# resolves to the interactive agent REPL - fine on a real terminal, but on
+# Render (no TTY) it prints its banner and exits immediately ("Input is
+# not a terminal", "Goodbye!"). `gateway run` is the headless, persistent
+# form - the same one the pre-s6-overlay image used.
+CMD ["gateway", "run"]
