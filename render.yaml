@@ -8,6 +8,7 @@
 #   - The official render-oss/skills bundle, pinned at a commit
 #   - The Render MCP server pre-registered in config.yaml at boot
 #     with the full MCP tool catalog available to the provided API key
+#   - Tailscale, joined at boot when TAILSCALE_AUTHKEY is set
 #
 # Inside the container the gateway runs in the foreground and the
 # dashboard runs as a background side-process (HERMES_DASHBOARD=1).
@@ -75,4 +76,14 @@ services:
       # `render` CLI. This is the same kind of Render API key; the Render
       # account role behind the key determines what the agent can do.
       - key: RENDER_MCP_API_KEY
+        sync: false
+
+      # Team Tailscale tailnet auth key. Paste in the dashboard's
+      # Environment tab (never commit a real value here). Leave unset to
+      # skip Tailscale entirely and keep using only the public URL.
+      - key: TAILSCALE_AUTHKEY
+        sync: false
+      # Optional: override the tailnet device name. Defaults to
+      # hermes-render in bootstrap.sh if unset.
+      - key: TAILSCALE_HOSTNAME
         sync: false

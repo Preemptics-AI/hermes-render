@@ -6,6 +6,9 @@
 #   - A bundle of Render-focused skills mounted via skills.external_dirs
 #   - A boot-time patcher that registers the Render MCP server in
 #     config.yaml (idempotent; never overwrites user edits)
+#   - Tailscale, joined at boot when TAILSCALE_AUTHKEY is set, so the
+#     dashboard/API can be reached over the team tailnet instead of the
+#     public onrender.com URL
 #
 # We deliberately do NOT install the `render` CLI. This image is configured
 # around the Render MCP server; installing extra CLIs should be a conscious
@@ -27,6 +30,11 @@ RUN chown -R hermes:hermes /opt/hermes/ui-tui /opt/hermes/node_modules \
  && touch /opt/hermes/ui-tui/packages/hermes-ink/dist/ink-bundle.js \
           /opt/hermes/ui-tui/dist/entry.js \
  && chown -R hermes:hermes /opt/hermes/ui-tui
+
+# Tailscale client. Started by bootstrap.sh at boot, no-op unless
+# TAILSCALE_AUTHKEY is set at runtime. Official install script picks the
+# right package for the base distro.
+RUN curl -fsSL https://tailscale.com/install.sh | sh
 
 # Pull the official Render skill bundle from github.com/render-oss/skills
 # at a pinned commit. Mounted via skills.external_dirs at boot, so the
@@ -54,8 +62,9 @@ RUN set -eu; \
 # overlays would shadow upstream entries.
 COPY --chown=hermes:hermes skills/ /opt/render-tools/skills-local/
 
-# Boot-time wrapper: patches /opt/data/config.yaml, then hands off to
-# the upstream entrypoint chain (tini → docker/entrypoint.sh).
+# Boot-time wrapper: patches /opt/data/config.yaml, optionally joins the
+# tailnet, then hands off to the upstream entrypoint chain (tini →
+# docker/entrypoint.sh).
 COPY --chown=root:root scripts/bootstrap.sh /opt/render-tools/bootstrap.sh
 COPY --chown=root:root scripts/patch-config.py /opt/render-tools/patch-config.py
 RUN chmod 0755 /opt/render-tools/bootstrap.sh /opt/render-tools/patch-config.py
@@ -66,7 +75,8 @@ RUN chmod 0755 /opt/render-tools/bootstrap.sh /opt/render-tools/patch-config.py
 RUN install -d -o hermes -g hermes -m 0755 /opt/data
 
 # Stay as root so the bootstrap can chown the mounted /opt/data on first
-# boot, then `gosu hermes` for the config patch, then exec the upstream
-# entrypoint (which also runs as root and does its own gosu drop).
+# boot, start Tailscale, then `gosu hermes` for the config patch, then
+# exec the upstream entrypoint (which also runs as root and does its own
+# gosu drop).
 ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/opt/render-tools/bootstrap.sh"]
 CMD ["gateway", "run"]

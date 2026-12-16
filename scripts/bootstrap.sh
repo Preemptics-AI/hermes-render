@@ -6,7 +6,10 @@
 #   2. Runs the config patcher as the hermes user. The patcher is
 #      idempotent: it only INSERTs the Render MCP server and the
 #      skills.external_dirs entry; it never overwrites user edits.
-#   3. Exec's the upstream entrypoint chain with the original args
+#   3. Joins the team Tailscale tailnet, if TAILSCALE_AUTHKEY is set, so
+#      the dashboard/API (port 10000) is reachable over the tailnet, not
+#      just the public onrender.com URL. No-op if unset.
+#   4. Exec's the upstream entrypoint chain with the original args
 #      (default CMD is `gateway run`).
 #
 # The upstream entrypoint also chowns /opt/data and drops to the hermes
@@ -36,6 +39,33 @@ if [ -x "${PATCHER}" ]; then
   fi
 else
   echo "[render-tools] warning: ${PATCHER} not found or not executable; skipping" >&2
+fi
+
+# Join the team tailnet. State persists on the mounted disk so the same
+# node identity survives restarts. Render gives this container no TUN
+# device, so tailscaled runs in userspace-networking mode and `tailscale
+# serve` proxies the tailnet address to localhost:10000 (the dashboard /
+# API port) rather than relying on a real network interface. Never fails
+# the boot — the agent is still usable over the public URL if this fails.
+if [ -n "${TAILSCALE_AUTHKEY:-}" ]; then
+  TS_STATE_DIR="${DATA_DIR}/tailscale"
+  mkdir -p "${TS_STATE_DIR}"
+  ( /usr/sbin/tailscaled \
+      --state="${TS_STATE_DIR}/tailscaled.state" \
+      --tun=userspace-networking \
+      --socks5-server=localhost:1055 \
+      > "${TS_STATE_DIR}/tailscaled.log" 2>&1 & )
+  sleep 2
+  if tailscale up \
+      --authkey="${TAILSCALE_AUTHKEY}" \
+      --hostname="${TAILSCALE_HOSTNAME:-hermes-render}" \
+      --accept-routes; then
+    if ! tailscale serve --bg --http=80 10000; then
+      echo "[render-tools] warning: tailscale serve failed; continuing" >&2
+    fi
+  else
+    echo "[render-tools] warning: tailscale up failed; continuing without tailnet access" >&2
+  fi
 fi
 
 # Hand off to the upstream entrypoint. The upstream script handles
