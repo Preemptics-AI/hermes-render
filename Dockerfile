@@ -4,11 +4,13 @@
 #
 # Extends the upstream NousResearch/hermes-agent image with:
 #   - A bundle of Render-focused skills mounted via skills.external_dirs
-#   - A boot-time patcher that registers the Render MCP server in
-#     config.yaml (idempotent; never overwrites user edits)
-#   - Tailscale, joined at boot when TAILSCALE_AUTHKEY is set, so the
-#     dashboard/API can be reached over the team tailnet instead of the
-#     public onrender.com URL
+#   - A cont-init.d step (05-render-tools) that registers the Render MCP
+#     server in config.yaml, starts the public health gate, and joins
+#     the team Tailscale tailnet when TAILSCALE_AUTHKEY is set - see
+#     scripts/cont-init-render-tools.sh for why this is a cont-init.d
+#     script and not a custom ENTRYPOINT (short version: this image uses
+#     s6-overlay; overriding ENTRYPOINT bypasses its supervision tree
+#     entirely and silently breaks the dashboard/gateway services)
 #   - A health-gate shim on the public port: the real dashboard/API bind
 #     127.0.0.1 only, so the public onrender.com URL only ever gets a
 #     plain health check, never the app itself
@@ -22,8 +24,9 @@
 # dashboard auth-gate hardening (see upstream SECURITY.md: an
 # unauthenticated public dashboard was the entry point for a real
 # SSH-backdoor campaign that month) and does not support
-# HERMES_DASHBOARD_PUBLIC_URL / basic auth. v2026.9.24 is the latest tag
-# as of this bump and includes that hardening.
+# HERMES_DASHBOARD_PUBLIC_URL / basic auth. v2026.9.24 includes that
+# hardening and switched the base image to s6-overlay - see the
+# cont-init.d note above, this is NOT a drop-in replacement for v2026.5.x.
 ARG HERMES_IMAGE=docker.io/nousresearch/hermes-agent:v2026.9.24
 FROM ${HERMES_IMAGE}
 
@@ -40,7 +43,7 @@ RUN chown -R hermes:hermes /opt/hermes/ui-tui /opt/hermes/node_modules \
           /opt/hermes/ui-tui/dist/entry.js \
  && chown -R hermes:hermes /opt/hermes/ui-tui
 
-# Tailscale client. Started by bootstrap.sh at boot, no-op unless
+# Tailscale client. Started by the cont-init.d step at boot, no-op unless
 # TAILSCALE_AUTHKEY is set at runtime. Official install script picks the
 # right package for the base distro.
 RUN curl -fsSL https://tailscale.com/install.sh | sh
@@ -71,22 +74,22 @@ RUN set -eu; \
 # overlays would shadow upstream entries.
 COPY --chown=hermes:hermes skills/ /opt/render-tools/skills-local/
 
-# Boot-time wrapper: patches /opt/data/config.yaml, starts the public
-# health gate, optionally joins the tailnet, then hands off to the
-# upstream entrypoint chain (tini -> docker/entrypoint.sh).
-COPY --chown=root:root scripts/bootstrap.sh /opt/render-tools/bootstrap.sh
+# Our boot-time logic: config patch, health gate, Tailscale join. Wired
+# in as a cont-init.d step (NOT a custom ENTRYPOINT - see the note at
+# the top of this file and scripts/cont-init-render-tools.sh). Numbered
+# 05- so it runs after Hermes's own 01-hermes-setup and
+# 02-reconcile-profiles cont-init.d scripts.
 COPY --chown=root:root scripts/patch-config.py /opt/render-tools/patch-config.py
 COPY --chown=root:root scripts/health-gate.py /opt/render-tools/health-gate.py
-RUN chmod 0755 /opt/render-tools/bootstrap.sh /opt/render-tools/patch-config.py /opt/render-tools/health-gate.py
+COPY --chown=root:root --chmod=0755 scripts/cont-init-render-tools.sh /etc/cont-init.d/05-render-tools
+RUN chmod 0755 /opt/render-tools/patch-config.py /opt/render-tools/health-gate.py
 
 # Pre-create the dir the patcher writes to so chown works cleanly on
 # first boot. The mounted disk replaces this empty dir at runtime;
 # baking it just keeps the image self-contained for any non-disk use.
 RUN install -d -o hermes -g hermes -m 0755 /opt/data
 
-# Stay as root so the bootstrap can chown the mounted /opt/data on first
-# boot, start Tailscale, then `gosu hermes` for the config patch, then
-# exec the upstream entrypoint (which also runs as root and does its own
-# gosu drop).
-ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/opt/render-tools/bootstrap.sh"]
-CMD ["gateway", "run"]
+# No ENTRYPOINT/CMD override: the base image's own
+# `ENTRYPOINT ["/opt/hermes/docker/entrypoint-dispatch.sh"]`, `CMD []`
+# stays in effect, which exec's s6-overlay's /init and runs the full
+# supervision tree (our cont-init.d step included) as designed.
