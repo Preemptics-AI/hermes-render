@@ -18,7 +18,13 @@
 # operator choice, not something the agent does as an automatic fallback.
 #
 # Pin the upstream tag here. Bump and redeploy to upgrade Hermes.
-ARG HERMES_IMAGE=docker.io/nousresearch/hermes-agent:v2026.5.7
+# v2026.5.7 (the original template default) pre-dates the June 2026
+# dashboard auth-gate hardening (see upstream SECURITY.md: an
+# unauthenticated public dashboard was the entry point for a real
+# SSH-backdoor campaign that month) and does not support
+# HERMES_DASHBOARD_PUBLIC_URL / basic auth. v2026.9.24 is the latest tag
+# as of this bump and includes that hardening.
+ARG HERMES_IMAGE=docker.io/nousresearch/hermes-agent:v2026.9.24
 FROM ${HERMES_IMAGE}
 
 # Workarounds for upstream issues that prevent the dashboard's Chat tab
