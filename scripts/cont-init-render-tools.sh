@@ -15,20 +15,31 @@
 # services (see commit history / setup-and-testing.md for what that
 # looked like in practice: gosu missing, chown failing, tailscaled never
 # starting, s6 stopping its own services mid-boot).
+#
+# This specific image's cont-init.d runner (the "legacy-cont-init" s6-rc
+# service) execs each script with a near-empty shell environment - only
+# PATH/PWD/RC_NAME, confirmed by dumping `env` here in a prior deploy.
+# None of Render's container env vars (TAILSCALE_AUTHKEY included) reach
+# this script through normal shell inheritance. s6-overlay still records
+# every container env var as one file per variable under
+# /run/s6/container_environment/ (the same source `with-contenv` reads
+# from) - read directly from there instead of relying on inheritance.
 
 set -eu
 
+CONTENV_DIR="/run/s6/container_environment"
+contenv() {
+  # Prints the named container env var, or nothing if absent.
+  [ -f "${CONTENV_DIR}/$1" ] && cat "${CONTENV_DIR}/$1" || true
+}
+
+HERMES_HOME="$(contenv HERMES_HOME)"
 DATA_DIR="${HERMES_HOME:-/opt/data}"
 PATCHER="/opt/render-tools/patch-config.py"
 HEALTH_GATE="/opt/render-tools/health-gate.py"
-
-# Diagnostic: list every env var NAME this script sees (values redacted).
-# TAILSCALE_AUTHKEY read as unset here in a prior deploy despite showing a
-# value in Render's own Environment tab - need to see whether the var is
-# simply absent from this script's environment, or present under a
-# different form (stale, truncated, wrong case).
-echo "[render-tools] visible env var names:"
-env | cut -d= -f1 | sort | sed 's/^/[render-tools]   /'
+TAILSCALE_AUTHKEY="$(contenv TAILSCALE_AUTHKEY)"
+TAILSCALE_HOSTNAME="$(contenv TAILSCALE_HOSTNAME)"
+HERMES_DASHBOARD_PORT="$(contenv HERMES_DASHBOARD_PORT)"
 
 mkdir -p "${DATA_DIR}"
 
