@@ -6,10 +6,13 @@
 #   2. Runs the config patcher as the hermes user. The patcher is
 #      idempotent: it only INSERTs the Render MCP server and the
 #      skills.external_dirs entry; it never overwrites user edits.
-#   3. Joins the team Tailscale tailnet, if TAILSCALE_AUTHKEY is set, so
-#      the dashboard/API (port 10000) is reachable over the tailnet, not
-#      just the public onrender.com URL. No-op if unset.
-#   4. Exec's the upstream entrypoint chain with the original args
+#   3. Starts the public health gate on the externally-reachable port
+#      (see render.yaml for the port split). This is the only thing an
+#      internet user, without the tailnet, can ever reach.
+#   4. Joins the team Tailscale tailnet, if TAILSCALE_AUTHKEY is set, so
+#      the real dashboard/API (loopback-only) is reachable over the
+#      tailnet via `tailscale serve`. No-op if unset.
+#   5. Exec's the upstream entrypoint chain with the original args
 #      (default CMD is `gateway run`).
 #
 # The upstream entrypoint also chowns /opt/data and drops to the hermes
@@ -21,6 +24,7 @@ set -eu
 
 DATA_DIR="${HERMES_HOME:-/opt/data}"
 PATCHER="/opt/render-tools/patch-config.py"
+HEALTH_GATE="/opt/render-tools/health-gate.py"
 
 # Make sure the data dir exists and the hermes user can write to it
 # before we run the patcher. Idempotent — if /opt/data is already a
@@ -41,12 +45,26 @@ else
   echo "[render-tools] warning: ${PATCHER} not found or not executable; skipping" >&2
 fi
 
+# Public health gate: always on, regardless of Tailscale. It is the only
+# process bound to a public interface (0.0.0.0). It answers Render's own
+# health check (GET /api/status) by relaying it to the real dashboard on
+# loopback, and returns 403 for every other path, so an internet user
+# without tailnet access gets nothing usable from the public URL.
+if [ -x "${HEALTH_GATE}" ]; then
+  ( python3 "${HEALTH_GATE}" > "${DATA_DIR}/health-gate.log" 2>&1 & ) || \
+    echo "[render-tools] warning: health gate failed to start" >&2
+else
+  echo "[render-tools] warning: ${HEALTH_GATE} not found or not executable; public port is NOT gated" >&2
+fi
+
 # Join the team tailnet. State persists on the mounted disk so the same
 # node identity survives restarts. Render gives this container no TUN
 # device, so tailscaled runs in userspace-networking mode and `tailscale
-# serve` proxies the tailnet address to localhost:10000 (the dashboard /
-# API port) rather than relying on a real network interface. Never fails
-# the boot — the agent is still usable over the public URL if this fails.
+# serve` proxies the tailnet address to the real dashboard/API port
+# (loopback-only, see HERMES_DASHBOARD_PORT in render.yaml) rather than
+# relying on a real network interface. Never fails the boot — the agent
+# is still reachable over the tailnet being down just means no tailnet
+# path, not a broken container.
 if [ -n "${TAILSCALE_AUTHKEY:-}" ]; then
   TS_STATE_DIR="${DATA_DIR}/tailscale"
   mkdir -p "${TS_STATE_DIR}"
@@ -60,7 +78,7 @@ if [ -n "${TAILSCALE_AUTHKEY:-}" ]; then
       --authkey="${TAILSCALE_AUTHKEY}" \
       --hostname="${TAILSCALE_HOSTNAME:-hermes-render}" \
       --accept-routes; then
-    if ! tailscale serve --bg --http=80 10000; then
+    if ! tailscale serve --bg --http=80 "${HERMES_DASHBOARD_PORT:-10001}"; then
       echo "[render-tools] warning: tailscale serve failed; continuing" >&2
     fi
   else

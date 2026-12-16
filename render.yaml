@@ -9,11 +9,16 @@
 #   - The Render MCP server pre-registered in config.yaml at boot
 #     with the full MCP tool catalog available to the provided API key
 #   - Tailscale, joined at boot when TAILSCALE_AUTHKEY is set
+#   - A public health-gate shim: the real dashboard/API bind 127.0.0.1
+#     only; the health gate is the only process on 0.0.0.0, and it only
+#     answers GET /api/status. Reach the real app via the tailnet only.
 #
-# Inside the container the gateway runs in the foreground and the
-# dashboard runs as a background side-process (HERMES_DASHBOARD=1).
-# Render's public URL serves the dashboard on port 10000; persistent
-# state lives on a 5 GB disk mounted at /opt/data (HERMES_HOME default).
+# Inside the container the gateway runs in the foreground, the dashboard
+# runs as a background side-process bound to loopback only
+# (HERMES_DASHBOARD_HOST=127.0.0.1), and the health gate runs as a
+# second background side-process bound to 0.0.0.0:10000 (Render's
+# detected public port). Persistent state lives on a 5 GB disk mounted
+# at /opt/data (HERMES_HOME default).
 #
 # To upgrade Hermes: bump HERMES_IMAGE in the Dockerfile and redeploy.
 # To upgrade Render skills: bump RENDER_SKILLS_REF and redeploy.
@@ -45,14 +50,15 @@ services:
 
       # Dashboard side-process. The entrypoint backgrounds `hermes dashboard`
       # before exec'ing `gateway run` whenever HERMES_DASHBOARD is truthy.
-      # HERMES_DASHBOARD_HOST=0.0.0.0 makes the entrypoint pass --insecure
-      # so the dashboard accepts non-loopback binds.
+      # Bound to loopback only: Render's public URL never reaches this
+      # directly, only the health gate on port 10000 does (see above),
+      # and only for GET /api/status. Real access is tailnet-only.
       - key: HERMES_DASHBOARD
         value: "1"
       - key: HERMES_DASHBOARD_HOST
-        value: "0.0.0.0"
+        value: "127.0.0.1"
       - key: HERMES_DASHBOARD_PORT
-        value: "10000"
+        value: "10001"
       # Exposes a Chat tab in the dashboard that embeds the full Hermes TUI
       # over a server-side PTY + xterm.js. This is how you chat with the
       # agent without a real terminal on the host side.
@@ -61,7 +67,8 @@ services:
 
       # Generated once at first deploy. Reuse this value as API_SERVER_KEY
       # in the dashboard if you later opt into the OpenAI-compatible API
-      # server (API_SERVER_ENABLED=true).
+      # server (API_SERVER_ENABLED=true). That server defaults to its own
+      # loopback-only port (8642) and is unaffected by the gate above.
       - key: HERMES_GATEWAY_TOKEN
         generateValue: true
 
@@ -80,7 +87,8 @@ services:
 
       # Team Tailscale tailnet auth key. Paste in the dashboard's
       # Environment tab (never commit a real value here). Leave unset to
-      # skip Tailscale entirely and keep using only the public URL.
+      # skip Tailscale entirely — the real app then has no reachable
+      # path at all, since the public port only ever answers /api/status.
       - key: TAILSCALE_AUTHKEY
         sync: false
       # Optional: override the tailnet device name. Defaults to
