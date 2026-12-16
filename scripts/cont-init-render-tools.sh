@@ -22,6 +22,14 @@ DATA_DIR="${HERMES_HOME:-/opt/data}"
 PATCHER="/opt/render-tools/patch-config.py"
 HEALTH_GATE="/opt/render-tools/health-gate.py"
 
+# Diagnostic: list every env var NAME this script sees (values redacted).
+# TAILSCALE_AUTHKEY read as unset here in a prior deploy despite showing a
+# value in Render's own Environment tab - need to see whether the var is
+# simply absent from this script's environment, or present under a
+# different form (stale, truncated, wrong case).
+echo "[render-tools] visible env var names:"
+env | cut -d= -f1 | sort | sed 's/^/[render-tools]   /'
+
 mkdir -p "${DATA_DIR}"
 
 # Patch config.yaml (idempotent - only INSERTs the Render MCP server and
@@ -55,10 +63,6 @@ fi
 # userspace-networking mode; `tailscale serve` proxies the tailnet
 # address to the real dashboard/API port (loopback-only) instead of
 # relying on a real network interface.
-#
-# Diagnostic: always print whether the key is visible to this script
-# (never the value itself) - a prior deploy produced zero output from
-# this whole block, which should only happen if this check is false.
 if [ -n "${TAILSCALE_AUTHKEY:-}" ]; then
   echo "[render-tools] TAILSCALE_AUTHKEY is set (length=${#TAILSCALE_AUTHKEY}); joining tailnet"
 else
