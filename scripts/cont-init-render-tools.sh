@@ -55,6 +55,16 @@ fi
 # userspace-networking mode; `tailscale serve` proxies the tailnet
 # address to the real dashboard/API port (loopback-only) instead of
 # relying on a real network interface.
+#
+# Diagnostic: always print whether the key is visible to this script
+# (never the value itself) - a prior deploy produced zero output from
+# this whole block, which should only happen if this check is false.
+if [ -n "${TAILSCALE_AUTHKEY:-}" ]; then
+  echo "[render-tools] TAILSCALE_AUTHKEY is set (length=${#TAILSCALE_AUTHKEY}); joining tailnet"
+else
+  echo "[render-tools] TAILSCALE_AUTHKEY is unset or empty; skipping Tailscale entirely"
+fi
+
 if [ -n "${TAILSCALE_AUTHKEY:-}" ]; then
   TS_STATE_DIR="${DATA_DIR}/tailscale"
   mkdir -p "${TS_STATE_DIR}"
@@ -63,16 +73,18 @@ if [ -n "${TAILSCALE_AUTHKEY:-}" ]; then
       --tun=userspace-networking \
       --socks5-server=localhost:1055 \
       > "${TS_STATE_DIR}/tailscaled.log" 2>&1 & )
-  sleep 2
+  sleep 3
+  echo "[render-tools] running: tailscale up --hostname=${TAILSCALE_HOSTNAME:-hermes-render}"
   if tailscale up \
       --authkey="${TAILSCALE_AUTHKEY}" \
       --hostname="${TAILSCALE_HOSTNAME:-hermes-render}" \
       --accept-routes; then
+    echo "[render-tools] tailscale up succeeded"
     if ! tailscale serve --bg --http=80 "${HERMES_DASHBOARD_PORT:-10001}"; then
       echo "[render-tools] warning: tailscale serve failed; continuing" >&2
     fi
   else
-    echo "[render-tools] warning: tailscale up failed; continuing without tailnet access" >&2
+    echo "[render-tools] warning: tailscale up failed (exit $?); continuing without tailnet access" >&2
   fi
 fi
 
