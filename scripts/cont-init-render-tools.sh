@@ -40,6 +40,7 @@ HEALTH_GATE="/opt/render-tools/health-gate.py"
 TAILSCALE_AUTHKEY="$(contenv TAILSCALE_AUTHKEY)"
 TAILSCALE_HOSTNAME="$(contenv TAILSCALE_HOSTNAME)"
 HERMES_DASHBOARD_PORT="$(contenv HERMES_DASHBOARD_PORT)"
+API_SERVER_PORT="$(contenv API_SERVER_PORT)"
 
 mkdir -p "${DATA_DIR}"
 
@@ -96,7 +97,14 @@ if [ -n "${TAILSCALE_AUTHKEY:-}" ]; then
       --accept-routes; then
     echo "[render-tools] tailscale up succeeded"
     if ! tailscale serve --bg --http=80 "${HERMES_DASHBOARD_PORT:-10001}"; then
-      echo "[render-tools] warning: tailscale serve failed; continuing" >&2
+      echo "[render-tools] warning: tailscale serve (dashboard) failed; continuing" >&2
+    fi
+    # Second mapping: the API server (/v1/chat/completions) listens loopback-only on its
+    # own port, separate from the dashboard, so it needs its own tailnet-facing port too.
+    # Still tailnet-only - same access boundary as the dashboard mapping above, no public
+    # exposure. Lets a Promptfoo provider reach it from any team member's machine.
+    if ! tailscale serve --bg --http="${API_SERVER_PORT:-8642}" "${API_SERVER_PORT:-8642}"; then
+      echo "[render-tools] warning: tailscale serve (api_server) failed; continuing" >&2
     fi
   else
     echo "[render-tools] warning: tailscale up failed (exit $?); continuing without tailnet access" >&2
